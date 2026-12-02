@@ -309,6 +309,3 @@ kbd { position: absolute; top: 4px; right: 6px; font-size: 10px; color: var(--mu
 .field-mode { margin: 0 0 0 8px; }
 .field-mode button { padding: 5px 12px; }
 .field-mode[hidden] { display: none; }
-.field-mode { margin: 0 0 0 8px; }
-.field-mode button { padding: 5px 12px; }
-.field-mode[hidden] { display: none; }
