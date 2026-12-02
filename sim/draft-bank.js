@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const {mulberry32, hash, clean} = require('./util');
 const {toPokemonSet} = require('./refine');
-const {solveDraft, solveDraftStrong, draftResult} = require('./draft');
+const {solveDraft, draftResult, analyseProblem, compactResult} = require('./draft');
 
 const argv = process.argv.slice(2);
 const arg = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
@@ -35,20 +35,6 @@ function writeJson(file, data) {
 	fs.mkdirSync(path.dirname(file), {recursive: true});
 	fs.writeFileSync(file + '.tmp', JSON.stringify(data));
 	fs.renameSync(file + '.tmp', file);
-}
-
-/** Round the numbers of an analysis so the bank stays small. */
-function compact(r) {
-	const round = x => typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : x;
-	// options graded after the solve can come out above the solve's best: losses are to the top option shown
-	const top = Math.max(...r.options.map(o => o.value));
-	return {
-		...r,
-		value: round(r.value),
-		options: r.options.map(o => ({option: o.option, lead: o.lead, back: o.back, value: round(o.value), se: round(o.se),
-			loss: round(top - o.value), lossSe: round(o.lossSe), mix: round(o.mix), vsTheirs: o.vsTheirs.map(round)})),
-		theirMix: r.theirMix.map(t => ({option: t.option, lead: t.lead, back: t.back, p: round(t.p)})),
-	};
 }
 
 (async () => {
@@ -116,18 +102,17 @@ function compact(r) {
 		const t1 = Date.now();
 		const mine = teams[d.team].members.map(m => clean(toPokemonSet(byId.get(m.entryId), m.set)));
 		const opts = {...budget, resultsPath: RESULTS};
-		let r;
+		let r, result;
 		if (budget.hybrid) {
-			r = await solveDraftStrong(pool, mine, d.theirs, opts);
 			// every option gets a strong-AI value, so whatever the player picks can be graded instantly
-			const all = [...Array(r.solver.h.M).keys()];
-			const g = await r.solver.gradeOptions(all, Number(arg('grade-rest', 16)));
-			r = {...g, matrix: r.solver.s};
+			r = await analyseProblem(pool, mine, d.theirs, {gradeRest: Number(arg('grade-rest', 16)), resultsPath: RESULTS});
+			result = r.result;
 		} else {
 			r = await solveDraft(pool, mine, d.theirs, opts);
+			result = compactResult(draftResult(r, budgetName, mine, d.theirs));
 		}
 		if (r.failed > 0.02 * r.battles) throw new Error(`${r.failed} of ${r.battles} battles failed (${d.theirs.join(', ')})`);
-		bank.drills.push({team: d.team, theirs: d.theirs, rating: d.rating, result: compact(draftResult(r, budgetName, mine, d.theirs)), failed: r.failed});
+		bank.drills.push({team: d.team, theirs: d.theirs, rating: d.rating, result, failed: r.failed});
 		bank.generatedAt = new Date().toISOString();
 		writeJson(outFile, bank);
 		finished++;

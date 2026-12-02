@@ -13,7 +13,7 @@
 #      MATCHUP_K (battles per matchup pair) and LADDER_GAMES (team battles), default from SCALE,
 #      RESUME_RUN (id of an earlier run whose checkpoints to continue from, must use the same settings),
 #      INSTANCE_TYPE (default c7g.16xlarge, 64 Graviton vCPUs), MAX_HOURS (hard stop, default 4),
-#      SPOT=0 for on-demand.
+#      SPOT=0 for on-demand. AZ: launch in this availability zone (Spot prices differ by zone), default EC2's choice.
 #      COMMAND: run this instead of the pipeline (from the code folder; write outputs to out/, which starts as a
 #      copy of bench/ and is uploaded like pipeline checkpoints). It sees RUN_OUT (the run's s3://.../out URL) and
 #      RUN_REGION in its environment, for uploading results sooner than the 5-minute checkpoints.
@@ -99,6 +99,8 @@ else
 fi
 EOF
 
+PLACEMENT=()
+[ -n "${AZ:-}" ] && PLACEMENT=(--placement "AvailabilityZone=$AZ")
 MARKET=()
 if [ "${SPOT:-1}" = 1 ]; then
 	MARKET=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
@@ -109,7 +111,7 @@ INSTANCE_ID="$(aws ec2 run-instances --region "$REGION" \
 	--iam-instance-profile Name=champions-sim \
 	--instance-initiated-shutdown-behavior terminate \
 	--metadata-options HttpTokens=required \
-	"${MARKET[@]}" \
+	"${MARKET[@]}" "${PLACEMENT[@]}" \
 	--user-data "file://$TMP/userdata.sh" \
 	--tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=champions-sim-$RUN_ID},{Key=project,Value=champions-sim}]" \
 	--query 'Instances[0].InstanceId' --output text)"

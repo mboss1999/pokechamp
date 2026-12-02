@@ -29,7 +29,7 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name pokechamp-app --policy
 		{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\"], \"Resource\": \"arn:aws:s3:::$BUCKET/*\"},
 		{\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::$BUCKET\"},
 		{\"Effect\": \"Allow\", \"Action\": [\"ec2:RunInstances\", \"ec2:CreateTags\", \"ec2:DescribeInstances\", \"ec2:DescribeImages\",
-		 \"ec2:DescribeSpotInstanceRequests\"], \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:RequestedRegion\": \"$REGION\"}}},
+		 \"ec2:DescribeSpotInstanceRequests\", \"ec2:DescribeSpotPriceHistory\"], \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:RequestedRegion\": \"$REGION\"}}},
 		{\"Effect\": \"Allow\", \"Action\": \"iam:PassRole\", \"Resource\": \"arn:aws:iam::$ACCOUNT:role/champions-sim\"}
 	]
 }"

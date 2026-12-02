@@ -7,6 +7,7 @@
 // Keys: 1-6 pick / unpick (the first pick leads), Shift+1-6 make lead, Enter lock in, N next matchup, R pick again.
 import {$, esc, pct, sprite, typeBadges, displayName} from './ui.js';
 import {explainPick, oneVsOneTable} from './draft-explain.js';
+import {initLibrary, setLibraryTeam, nextLibraryProblem, libraryCount, libraryReady} from './draft-library.js';
 
 const HISTORY_KEY = 'champions-draft-history-v1';
 // What a pick costs, in win probability, before it counts as a mistake.
@@ -24,6 +25,7 @@ const SEEN_KEY = 'champions-draft-bank-seen-v1';
 let drill = null; // the matchup on screen
 let next = null; // the following matchup, prepared in the background
 let history = loadHistory();
+let budgetChosen = false; // the player picked an analysis themselves: don't switch it to the problem library
 
 const key = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -127,9 +129,32 @@ function renderSetup(chosen = false) {
 	sel.value = keep ? cur : (banked.length ? `bank:${banked[0].n}` : teams.length ? '0' : 'paste');
 	const live = !sel.value.startsWith('bank:');
 	$('#dt-team-paste').hidden = sel.value !== 'paste';
-	$('#dt-opp-label').hidden = !live;
+	// the problem library: practise it when it has problems, unless the player chose an analysis themselves
+	let team = null;
+	try { team = live ? teamSource() : null; } catch {}
+	setLibraryTeam(team ? teamBody(team) : null);
+	const budget = $('#dt-budget');
+	if (!budgetChosen && libraryReady()) budget.value = libraryCount() ? 'library' : 'normal';
+	const fromLibrary = budget.value === 'library';
+	$('#dt-opp-label').hidden = !live || fromLibrary;
 	$('#dt-budget-label').hidden = !live;
-	$('#dt-opp-paste').hidden = !live || $('#dt-opp').value !== 'paste';
+	$('#dt-opp-paste').hidden = !live || fromLibrary || $('#dt-opp').value !== 'paste';
+}
+
+/** The request body naming a team for the simulator: its sets, or the pasted text. */
+function teamBody(team) {
+	if (team.paste) return {minePaste: team.paste};
+	if (team.bank !== undefined) return {mine: bank.teams[team.bank].members};
+	return {mine: team.members.map(m => ({entryId: m.entry.id, set: m.set}))};
+}
+
+/** An instant drill from the team's problem library (sim/draft-library.js). */
+function libraryDrill(team) {
+	const next = nextLibraryProblem(drill && drill.libraryProblem);
+	if (!next) throw new Error('This team has no precomputed problems yet: precompute some below, or choose a live analysis.');
+	const {problem, note} = next;
+	return {team, theirs: problem.theirs, random: true, budget: 'library', bankDrill: problem, libraryProblem: problem, libraryNote: note,
+		selected: [], locked: false, analysis: {job: {status: 'done', result: problem.result, instant: true}, listeners: new Set()}};
 }
 
 // ------------------------------------------------------------------ analysis jobs
@@ -218,6 +243,7 @@ function bankDrill(team) {
 
 function newDrill(team, opp, budget) {
 	if (team.bank !== undefined) return bankDrill(team);
+	if (budget === 'library') return libraryDrill(team);
 	const d = {team, theirs: opp.list, random: opp.random, budget, selected: [], locked: false};
 	d.analysis = startAnalysis(team, opp.list, budget);
 	d.analysis.listeners.add(() => onAnalysisUpdate(d));
@@ -253,7 +279,12 @@ function start() {
 	}
 	$('#dt-error').textContent = '';
 	next = null;
-	drill = newDrill(team, opp, $('#dt-budget').value);
+	try {
+		drill = newDrill(team, opp, $('#dt-budget').value);
+	} catch (e) {
+		$('#dt-error').textContent = e.message;
+		return;
+	}
 	renderBoard();
 	prepareNext();
 }
@@ -344,6 +375,7 @@ function entryForSet(m) {
 function progressHtml(d) {
 	const j = d.analysis.job;
 	if (j.status === 'error') return `<span class="bad">${esc(j.error)}</span>`;
+	if (j.status === 'done' && j.instant && d.libraryProblem) return `From your problem library: precomputed by the strong AI (${j.result.battles.toLocaleString()} battles, ${j.result.strongBattles.toLocaleString()} by the strong AI).${d.libraryNote ? ` <b>${esc(d.libraryNote)}</b>` : ''}`;
 	if (j.status === 'done' && j.instant) return `Instant drill: analysed ahead of time (${j.result.battles.toLocaleString()} battles${j.result.strong ? `, ${j.result.strongBattles.toLocaleString()} of them by the strong AI` : ''}).`;
 	if (j.status === 'done') return `Analysis ready (${j.result.battles.toLocaleString()} battles${j.result.strong ? `, ${j.result.strongBattles.toLocaleString()} of them by the strong AI` : ''}${j.seconds ? ` in ${j.seconds}s` : ''}).`;
 	return `<span>${j.grading ? 'Grading your pick with the strong AI…' : 'Simulating team preview in the background…'} ${Math.round((j.progress || 0) * 100)}%</span>
@@ -569,6 +601,9 @@ export function initTrainer(ctx) {
 	renderHistory();
 	$('#dt-team').addEventListener('change', () => renderSetup(true));
 	$('#dt-opp').addEventListener('change', () => renderSetup(true));
+	$('#dt-budget').addEventListener('change', () => { budgetChosen = true; renderSetup(true); });
+	initLibrary({onUpdate: () => renderSetup()});
+	$('#dt-team-paste').addEventListener('change', () => renderSetup(true)); // a pasted team has its own library
 	$('#dt-start').addEventListener('click', start);
 	$('#dt-board').addEventListener('click', ev => {
 		const lead = ev.target.closest('[data-lead]');

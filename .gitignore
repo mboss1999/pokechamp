@@ -15,5 +15,7 @@ aws/.last-run*
 
 # Team tunings computed for this player (cache; recomputed when missing)
 web/data/tuned.json
+# Precomputed draft practice problems for this player's teams (web/serve.cjs, sim/draft-library.js)
+web/data/draft-library.json
 aws/.last-sharded
 aws/.sharded-*

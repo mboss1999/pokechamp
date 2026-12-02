@@ -47,9 +47,18 @@ Simulation output folders (`out/`, `out-*/`) are not checked in. The app only ne
      - **Quick / Normal**: every battle piloted by the fast heuristic AI. About 15–20 s on Lambda (the app host,
        `APP_POOL=lambda`), 2–4 min on a laptop. Judged by a full rollout-AI analysis, Normal's picks lose about
        3 points of win rate more than Strong's.
-     - **Strong AI** (15–25 min on an M-series Mac): the hybrid solver below, with the rollout AI playing the battles
-       that decide the verdict. If your pick is outside the options it analysed first, it grades your pick on top
-       (about half a minute) when you lock in.
+     - **Strong AI** (~1.5 min on Lambda, 15–25 min on an M-series Mac): the hybrid solver below, with the rollout AI
+       playing the battles that decide the verdict. If your pick is outside the options it analysed first, it grades
+       your pick on top (about half a minute) when you lock in. About $0.80 of Lambda per analysis.
+   - **Your team's problem library** (Analysis → "My problem library"): **Precompute** 10 / 25 / 50 problems for the
+     chosen team, then practise them instantly; precompute more once you have seen them all. Each problem is a real
+     ladder team (meta-sampled sixes once those run out) analysed by the strong AI with every pick graded
+     (`sim/draft.js` `analyseProblem`), on one EC2 Spot machine (`sim/draft-batch.js` via `aws/launch.sh`), in the
+     type and availability zone with the cheapest current Spot price per core: about 2–5 cents a problem. The button
+     shows the cost estimate (live Spot price × expected machine time, calibrated by finished batches) and asks before
+     spending. Problems join the library as they finish; a reclaimed machine's unfinished problems go to a new one.
+     Kept in `web/data/draft-library.json` (`sim/draft-library.js`), per team sets and simulation results. Limits:
+     `DRAFT_LIB_DAILY` machines a day (default 20), 3 batches at once, 100 problems per batch.
 
    Build the drill bank on a Spot box (resumable), then copy it into `web/data/`:
    ```bash

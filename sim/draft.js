@@ -348,4 +348,31 @@ function draftResult(r, budget, mine, theirs) {
 	};
 }
 
-module.exports = {draftResult, options, previewChoice, runJob, DraftMatrix, solveDraft, StrongDraft, solveDraftStrong, strongDraftCost, STRONG_COST};
+/** Round the numbers of an analysis so stored problems stay small (drill bank, problem library). */
+function compactResult(r) {
+	const round = x => typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : x;
+	// options graded after the solve can come out above the solve's best: losses are to the top option shown
+	const top = Math.max(...r.options.map(o => o.value));
+	return {
+		...r,
+		value: round(r.value),
+		options: r.options.map(o => ({index: o.index, option: o.option, lead: o.lead, back: o.back, value: round(o.value), se: round(o.se),
+			loss: round(top - o.value), lossSe: round(o.lossSe), mix: round(o.mix), vsTheirs: o.vsTheirs.map(round)})),
+		theirMix: r.theirMix.map(t => ({option: t.option, lead: t.lead, back: t.back, p: round(t.p)})),
+	};
+}
+
+// A precomputed practice problem: the strong analysis (no probeAll: nobody is waiting, so fewer battles), then every
+// option outside its corner graded with `gradeRest` strong battles per reply, so any pick has a strong-AI verdict.
+const PROBLEM_BUDGET = {hybrid: true, policy: 'rollout4all', screen: 2, refine: 8, rows: 10, cols: 8, strong: 16, grade: 48};
+
+/** Analyse one practice problem. Returns the compact client-facing result plus battle counts. */
+async function analyseProblem(pool, mine, theirSpecies, {gradeRest = 16, resultsPath, onProgress, budget} = {}) {
+	// `budget` overrides PROBLEM_BUDGET (tests: {policy: 'heuristic2', strong: 2, grade: 4})
+	const r0 = await solveDraftStrong(pool, mine, theirSpecies, {...PROBLEM_BUDGET, ...budget, resultsPath, onProgress});
+	const g = await r0.solver.gradeOptions([...Array(r0.solver.h.M).keys()], gradeRest);
+	const r = {...g, matrix: r0.solver.s};
+	return {result: compactResult(draftResult(r, 'strong', mine, theirSpecies)), battles: r.battles, strongBattles: r.strongBattles, failed: r.failed};
+}
+
+module.exports = {compactResult, analyseProblem, PROBLEM_BUDGET, draftResult, options, previewChoice, runJob, DraftMatrix, solveDraft, StrongDraft, solveDraftStrong, strongDraftCost, STRONG_COST};
