@@ -309,3 +309,10 @@ kbd { position: absolute; top: 4px; right: 6px; font-size: 10px; color: var(--mu
 .field-mode { margin: 0 0 0 8px; }
 .field-mode button { padding: 5px 12px; }
 .field-mode[hidden] { display: none; }
+
+/* Draft practice: problem library */
+.card.library { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.card.library .hint { margin: 0; }
+.lib-build { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lib-new { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.lib-new label { display: inline-flex; gap: 6px; align-items: center; }

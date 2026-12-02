@@ -79,6 +79,15 @@ The precomputed sets are each Pokémon's best *in general*, tuned with random te
 for that exact team (`sim/refine.js`) and shows the tuned sets and the validation as soon as they exist. There is no button
 and nothing to wait for:
 
+- **Two goals.** The *Beat the ladder / Equilibrium* switch on the Build teams tab picks what the sets are built for.
+  *Beat the ladder* tunes against today's real ladder: `web/data/field-ladder.json`, a fixed sample of the field from
+  `sim/field.js` (real top-player replay teams for half the draws, teams sampled from in-game ranked data and Showdown
+  sets for the rest; rebuild it with `sim/field-bank.js`). *Equilibrium* tunes against the equilibrium mix on the
+  Strongest teams tab, each team drawn by its weight. Both use the preview-aware pilots (`heuristic2~v` /
+  `rollout4all~v`) and run on EC2 Spot only (4 teams per machine, up to 6 machines; `TUNE_TEAMS_PER_BOX`,
+  `TUNE_MAX_BOXES`), trying c7g, c8g, m8g, c7gn in turn for capacity and relaunching a failed machine up to 3 times.
+  The older tuning against the simulated meta (`field` 'meta', below) is still in the service but the app no longer asks
+  for it.
 - **Precomputed.** Whenever your collection (or the Mega setting) changes, the app tells the server, which builds the same
   teams the Team Builder will show, with and without Megas, and starts tuning all of them right away (`sim/tuner.js`).
 - **On AWS Lambda** for the teams on screen and the current Mega setting. With the function deployed

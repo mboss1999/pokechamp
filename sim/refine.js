@@ -166,6 +166,8 @@ const BUDGETS = {
  */
 async function refineTeam(pool, results, team, opts = {}) {
 	const progress = opts.onProgress || (() => {});
+	// pilots: opts.fast / opts.strong (e.g. the preview-aware ones for tuning against the real ladder)
+	const fastAgent = opts.fast || FAST, strongAgent = opts.strong || STRONG;
 	const priority = opts.priority || 0;
 	const runToken = opts.token || {cancelled: false};
 	const checkStop = () => {
@@ -221,11 +223,11 @@ async function refineTeam(pool, results, team, opts = {}) {
 	const tokenFor = t => (t ? {get cancelled() { return runToken.cancelled || t.cancelled; }} : runToken);
 	// lane: a speculative evaluation's distance from the member being decided; nearer ones get the cores first, so
 	// little work is thrown away when an earlier member accepts a change
-	const play = (team, b, token = null, lane = 0, agent = FAST) =>
+	const play = (team, b, token = null, lane = 0, agent = fastAgent) =>
 		playGauntlet(pool, team, b.gauntlet, b.seeds, priority - lane * 1e-4, tokenFor(token), agent)
 		.then(games => {
 			const n = games.filter(g => !g.cancelled).length;
-			if (agent === FAST) played += n; else strongPlayed += n;
+			if (agent === fastAgent) played += n; else strongPlayed += n;
 			return games;
 		});
 	const wins = games => games.map(g => g.win);
@@ -234,7 +236,7 @@ async function refineTeam(pool, results, team, opts = {}) {
 
 	progress(0, 'Measuring your team as built…');
 	// the original team's validation never depends on the tuning, so it plays alongside everything else
-	const beforeP = play(members.map(m => clean(m.original)), validate, null, 0, STRONG);
+	const beforeP = play(members.map(m => clean(m.original)), validate, null, 0, strongAgent);
 	let [baseScreen, baseConfirm] = await Promise.all([
 		play(teamOf(sets(), -1), screen).then(wins),
 		play(teamOf(sets(), -1), confirm).then(wins),
@@ -247,7 +249,7 @@ async function refineTeam(pool, results, team, opts = {}) {
 		const key = snapshot.map(s => s.key).join('|');
 		let p = strongBases.get(key);
 		if (!p) {
-			p = play(teamOf(snapshot, -1), strong, token, lane, STRONG).then(wins);
+			p = play(teamOf(snapshot, -1), strong, token, lane, strongAgent).then(wins);
 			// a cancelled evaluation's battles are missing: don't let another check reuse them
 			p.then(w => { if (w.some(x => Number.isNaN(x))) strongBases.delete(key); });
 			strongBases.set(key, p);
@@ -276,7 +278,7 @@ async function refineTeam(pool, results, team, opts = {}) {
 			if (!touchesStatus(snapshot[mi], best.f.c)) return best;
 			const [cur, next] = await Promise.all([
 				strongBase(snapshot, token, lane),
-				play(teamOf(snapshot, mi, best.f.c), strong, token, lane, STRONG).then(wins),
+				play(teamOf(snapshot, mi, best.f.c), strong, token, lane, strongAgent).then(wins),
 			]);
 			if (token.cancelled) return null;
 			const stat = pairedDiff(next, cur);
@@ -347,7 +349,7 @@ async function refineTeam(pool, results, team, opts = {}) {
 
 	progress(Math.min(0.99, done / totalBattles), 'Validating original vs tuned team on fresh battles…');
 	const anyChange = members.some(m => m.current !== m.original);
-	const [before, after] = await Promise.all([beforeP, anyChange ? play(teamOf(sets(), -1), validate, null, 0, STRONG) : beforeP]);
+	const [before, after] = await Promise.all([beforeP, anyChange ? play(teamOf(sets(), -1), validate, null, 0, strongAgent) : beforeP]);
 	done = Math.max(done, totalBattles - STRONG_COST * 2 * validate.size);
 	tick(STRONG_COST * 2 * validate.size, 'Validated');
 
@@ -404,7 +406,7 @@ async function refineTeam(pool, results, team, opts = {}) {
 		strongBattles: strongPlayed,
 		// in fast-pilot battles, for spend caps
 		cost: played + STRONG_COST * strongPlayed,
-		agents: {search: FAST, strong: STRONG},
+		agents: {search: fastAgent, strong: strongAgent},
 	};
 }
 

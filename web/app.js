@@ -126,6 +126,15 @@ function detailRow(s) {
 let shownTeams = [];
 // Strongest teams the collection can't build yet, listed under their section with what's missing.
 let unbuildable = [];
+// What the sets are built for: 'ladder' (beat what ranked players bring now) or 'equilibrium' (hold up against the
+// equilibrium mix). The server tunes every team for both; this picks which one the tab shows.
+const FIELD_KEY = 'champions-team-field-v1';
+let fieldMode = (() => { try { return localStorage.getItem(FIELD_KEY) === 'equilibrium' ? 'equilibrium' : 'ladder'; } catch { return 'ladder'; } })();
+const FIELD_TEXT = {
+	ladder: {against: "today's ladder teams", tuned: 'Tuned against the ladder', own: 'Your collection, sets built to beat the ladder'},
+	equilibrium: {against: 'the equilibrium mix', tuned: 'Tuned against the equilibrium mix', own: 'Your collection, sets built for the equilibrium'},
+};
+let lastBuilt = null; // the builder's teams, to redraw them when the field changes
 
 function renderTeams(teams) {
 	const box = $('#team-results');
@@ -137,7 +146,9 @@ function renderTeams(teams) {
 		box.innerHTML = `<div class="empty">You own ${owned.size} Pokémon. Press <b>Build best teams</b>.</div>`;
 		return;
 	}
-	const strongest = DOUBLES ? [] : strongestTeams(results, strategies, owned, {includeMegas: $('#include-megas').checked});
+	lastBuilt = teams;
+	const strongest = DOUBLES ? [] : strongestTeams(results, strategies, owned, {includeMegas: $('#include-megas').checked})
+		.filter(t => t.kind === fieldMode);
 	const buildable = strongest.filter(t => !t.missing.length && !t.megaOff);
 	unbuildable = strongest.filter(t => t.missing.length || t.megaOff);
 	teams = [...buildable, ...withoutStrongest(results, teams, buildable)];
@@ -180,18 +191,18 @@ const strongestScore = p => p.kind === 'ladder'
 function drawTeams() {
 	const box = $('#team-results');
 	const order = DOUBLES ? 'by the quick 1v1 estimate'
-		: reranked ? 'by their win rate in full 6v6 battles against meta teams'
+		: reranked ? `by their win rate in full 6v6 battles against ${FIELD_TEXT[fieldMode].against}`
 		: 'by the quick 1v1 estimate until their full-battle tuning finishes, then by their full-battle win rate';
 	const card = n => `<section class="team" id="team-${n}">${teamHtml(n)}</section>`;
 	let html = '';
 	if (!DOUBLES && strategies) {
-		for (const kind of ['ladder', 'equilibrium']) {
+		for (const kind of [fieldMode]) {
 			const idx = shownTeams.map((st, n) => st.proven?.kind === kind ? n : -1).filter(n => n >= 0);
 			if (!idx.length && !unbuildable.some(t => t.kind === kind)) continue;
 			html += `<h2 class="section">${STRONGEST_SECTIONS[kind].title}</h2><p class="hint">${STRONGEST_SECTIONS[kind].hint}</p>` +
 				idx.map(card).join('') + unbuildableHtml(kind);
 		}
-		html += `<h2 class="section">Built from your collection</h2>`;
+		html += `<h2 class="section">${FIELD_TEXT[fieldMode].own}</h2>`;
 	}
 	const own = shownTeams.map((st, n) => st.proven ? -1 : n).filter(n => n >= 0);
 	html += own.length ? `<p class="hint">Ranked ${order}.</p>` + own.map(card).join('')
@@ -231,7 +242,7 @@ async function fetchTunings() {
 		const resp = await fetch('api/tune', {
 			method: 'POST',
 			headers: {'Content-Type': 'application/json'},
-			body: JSON.stringify({teams: askable.map(st => st.members.map(m => ({entryId: m.entry.id, set: m.set})))}),
+			body: JSON.stringify({field: fieldMode, teams: askable.map(st => st.members.map(m => ({entryId: m.entry.id, set: m.set})))}),
 		});
 		const body = await resp.json().catch(() => ({}));
 		if (!resp.ok) throw new Error(body.error || `Simulator unavailable (HTTP ${resp.status}). Start the app with ./start.sh.`);
@@ -314,7 +325,7 @@ function teamHtml(n) {
 		<div class="members">${members.map(m => `<div class="card member${m.changes.length ? ' tuned' : ''}">
 			<div class="mon">${sprite(m.entry)}<div><span class="name">${esc(displayName(m.entry))}</span><br>${typeBadges(m.entry.types)}</div></div>
 			${setBox(m.entry, m.set, {copy: true, note: m.isAlt && !m.changes.length ? 'Alternate item (Item Clause)' : ''})}
-			${m.changes.length ? `<div class="changes"><b>Tuned ${st.proven ? (st.proven.kind === 'ladder' ? 'against the ladder' : 'in the equilibrium search') : 'for this team'}</b>${m.changes.map(c => `<div>${esc(c)}</div>`).join('')}</div>` : ''}
+			${m.changes.length ? `<div class="changes"><b>Tuned ${st.proven ? (st.proven.kind === 'ladder' ? 'against the ladder' : 'in the equilibrium search') : FIELD_TEXT[fieldMode].tuned.replace(/^Tuned /, '')}</b>${m.changes.map(c => `<div>${esc(c)}</div>`).join('')}</div>` : ''}
 			${m.usage ? `<div class="usage">Brought ${pct(m.usage.bringRate)} · Leads ${pct(m.usage.leadRate)}</div>` : ''}
 		</div>`).join('')}</div>
 		<div class="card cover-wrap">
@@ -358,8 +369,8 @@ function refinePanel(n) {
 	}
 	if (r.status === 'queued' || r.status === 'running') {
 		const where = {lambda: 'on AWS Lambda', cloud: 'on a 64-core cloud machine'}[r.where] || 'on this computer';
-		return `<div class="refine card"><div class="refine-text"><b>Tuning this team ${where}.</b> ${esc(r.message || '')}
-			<span class="hint">The tuned sets appear here by themselves; nothing to wait for.</span></div>
+		return `<div class="refine card"><div class="refine-text"><b>${FIELD_TEXT[fieldMode].tuned.replace('Tuned', 'Tuning')} ${where}.</b> ${esc(r.message || '')}
+			<span class="hint">The tuned sets appear here by themselves${r.where === 'cloud' ? ' (a Spot machine takes a few minutes to start, then ~5–15 minutes per team)' : ''}.</span></div>
 			<div class="bar"><div style="width:${Math.round((r.progress || 0) * 100)}%"></div></div></div>`;
 	}
 	if (r.status === 'error') {
@@ -374,7 +385,7 @@ function refinePanel(n) {
 	} else if (!changed) {
 		headline = `No change beat your current sets reliably. They already suit this team.`;
 	} else {
-		headline = `Tuned ${changed} set${changed > 1 ? 's' : ''}: win rate vs meta teams
+		headline = `Tuned ${changed} set${changed > 1 ? 's' : ''}: win rate vs ${FIELD_TEXT[fieldMode].against}
 			<b>${pct(res.before.winRate)} → ${pct(res.after.winRate)}</b>
 			<span class="${res.improvement.diff > 2 * res.improvement.se ? 'good' : 'ok'}">(${pts(res.improvement.diff)} ± ${(res.improvement.se * 196).toFixed(1)} pts)</span>`;
 	}
@@ -386,7 +397,7 @@ function refinePanel(n) {
 		`simulated in ${r.seconds ?? '?'}s ${{lambda: 'on AWS Lambda', cloud: 'on a cloud machine'}[r.where] || 'on this computer'}`;
 	return `<div class="refine card done">
 		<div class="refine-text">${headline}<br>
-			<span class="hint">Tuned and validated: your team won ${pct(res.after.winRate)} of ${res.after.games.toLocaleString()} full 6v6 battles against strong meta teams${res.strongBattles ? ', played by the strong (rollout) AI' : ''}
+			<span class="hint">Tuned and validated: your team won ${pct(res.after.winRate)} of ${res.after.games.toLocaleString()} full 6v6 battles against ${fieldMode === 'ladder' ? "today's ladder teams (real top-player teams and teams sampled from in-game ranked data)" : 'teams from the equilibrium mix, drawn by their weight'}${res.strongBattles ? ', played by the strong (rollout) AI choosing its three as well as it can' : ''}
 			(${(res.battles + (res.strongBattles || 0)).toLocaleString()} battles, ${how}).</span></div>
 		${threats ? `<details><summary>Toughest opponents (your win rate when they were brought)</summary><ul class="mlist">${threats}</ul></details>` : ''}
 	</div>`;
@@ -528,6 +539,16 @@ function wire() {
 	});
 	$('#build').addEventListener('click', build);
 	$('#include-megas').addEventListener('change', syncCollection);
+	for (const b of document.querySelectorAll('#field-mode button')) {
+		b.setAttribute('aria-pressed', String(b.dataset.field === fieldMode));
+		b.addEventListener('click', () => {
+			if (b.dataset.field === fieldMode) return;
+			fieldMode = b.dataset.field;
+			try { localStorage.setItem(FIELD_KEY, fieldMode); } catch {}
+			for (const o of document.querySelectorAll('#field-mode button')) o.setAttribute('aria-pressed', String(o.dataset.field === fieldMode));
+			if (lastBuilt) renderTeams(lastBuilt);
+		});
+	}
 	$('#team-results').addEventListener('click', ev => {
 		if (ev.target.closest('[data-refine-retry]')) fetchTunings();
 		const link = ev.target.closest('[data-tab-link]');
@@ -546,7 +567,7 @@ function wire() {
 }
 
 function wireMode() {
-	for (const b of document.querySelectorAll('.mode button')) {
+	for (const b of document.querySelectorAll('.mode button[data-mode]')) {
 		b.setAttribute('aria-pressed', String(b.dataset.mode === MODE));
 		b.addEventListener('click', () => {
 			if (b.dataset.mode === MODE) return;
@@ -572,6 +593,7 @@ async function main() {
 		document.querySelector('.tabs button[data-tab=draft]').hidden = true;
 		document.querySelector('.tabs button[data-tab=battle]').hidden = true;
 		document.querySelector('.tabs button[data-tab=strongest]').hidden = true;
+		$('#field-mode').hidden = true; // tuning against the ladder / equilibrium is singles-only
 		$('#rankings-hint').textContent = 'Tick the Pokémon you have. Ratings come from simulated bring-6-pick-4 doubles battles; ' +
 			'click a row for its sets and matchups.';
 	}

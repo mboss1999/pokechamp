@@ -14,6 +14,9 @@
 //      minutes including boot, results streaming back through S3. Used when Lambda isn't set up or is capped.
 //   3. This computer's cores, one team at a time: when there is no cloud, or a cloud run fails.
 // - Tunings use the rigorous budget (sim/refine.js BUDGETS).
+// - A team is tuned against a field (sim/opponents.js): 'ladder' (the real ladder) or 'equilibrium' (the equilibrium
+//   mix of the Strongest teams), or the simulated 'meta'. The app asks for ladder and equilibrium tunings; those run
+//   on EC2 Spot only (TEAMS_PER_BOX teams per machine, several machines at once), never on Lambda.
 //
 // Env: TUNE_CLOUD=0 keeps everything on this computer. TUNE_LAMBDA=0 skips Lambda. TUNE_LAMBDA_DAILY_BATTLES
 // (default 10,000,000 fast-pilot battles, about $10 of Lambda at ~$1 per million; a rollout battle counts 25). TUNE_INSTANCE_TYPE (default c7g.16xlarge),
@@ -22,6 +25,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const {makeOpponents, fieldVersion, AGENTS, FIELDS} = require('./opponents');
 const crypto = require('crypto');
 const {execFile, spawn} = require('child_process');
 const {pathToFileURL} = require('url');
@@ -32,7 +36,11 @@ const BUDGET = process.env.TUNE_BUDGET || 'rigorous';
 const LAMBDA_DAILY_BATTLES = Number(process.env.TUNE_LAMBDA_DAILY_BATTLES) || 10e6;
 const LAMBDA_TEAMS_AT_ONCE = 10;
 const LAMBDA_MIN_PRIORITY = 1; // request priorities: 2 = on screen, 1 = current Mega setting, 0 = the other one
-const forLambda = j => j.priority >= LAMBDA_MIN_PRIORITY;
+const spotOnly = j => j.field !== 'meta'; // ladder / equilibrium tunings: EC2 Spot only (the player's choice, 2026-12-02)
+const forLambda = j => !spotOnly(j) && j.priority >= LAMBDA_MIN_PRIORITY;
+const TEAMS_PER_BOX = Number(process.env.TUNE_TEAMS_PER_BOX) || 4; // ~5–12 machine-minutes per rigorous tuning on 64 cores
+const MAX_BOXES = Number(process.env.TUNE_MAX_BOXES) || 6;
+const SPOT_TRIES = 3; // a Spot-only tuning whose machine fails is relaunched this many times, then reported as failed
 const CLOUD_TIMEOUT_MS = 90 * 60 * 1000; // give up on a cloud run (and tune locally) after this long (rollout validation: ~3 machine-min per team)
 
 function canonical(x) {
@@ -44,6 +52,12 @@ function canonical(x) {
 function sh(cmd, args, opts = {}) {
 	return new Promise((resolve, reject) => execFile(cmd, args, {maxBuffer: 64 << 20, ...opts}, (err, stdout, stderr) =>
 		err ? reject(Object.assign(err, {stderr})) : resolve(stdout)));
+}
+
+/** refineTeam options for a field: its opponents and, off the simulated meta, the preview-aware pilots. */
+function fieldOpts(results, field = 'meta') {
+	if (field === 'meta') return {};
+	return {opponents: makeOpponents(results, field), ...AGENTS[field]};
 }
 
 class Tuner {
@@ -101,8 +115,10 @@ class Tuner {
 		});
 	}
 
-	keyOf(members) {
-		const payload = canonical({v: ALGORITHM, data: this.results.meta.generatedAt, budget: BUDGET, members});
+	keyOf(members, field = 'meta') {
+		// the simulated meta keeps its old keys; other fields add the field and its data version
+		const extra = field === 'meta' ? {} : {field, fieldData: fieldVersion(field)};
+		const payload = canonical({v: ALGORITHM, data: this.results.meta.generatedAt, budget: BUDGET, members, ...extra});
 		return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 16);
 	}
 
@@ -110,24 +126,25 @@ class Tuner {
 	 * Queue teams for tuning (no-op for ones done or under way). Returns their keys, in order.
 	 * requested: someone is looking at these teams (not just precomputing), so they are never dropped.
 	 */
-	request(teams, priority = 0, requested = false) {
+	request(teams, priority = 0, requested = false, field = 'meta') {
+		if (!FIELDS.includes(field)) throw new Error(`Unknown field ${field}`);
 		const keys = [];
 		let added = 0;
 		teams.forEach((raw, i) => {
 			const members = this.normalize(raw);
-			const key = this.keyOf(members);
+			const key = this.keyOf(members, field);
 			keys.push(key);
 			const p = priority - i / 100; // earlier teams first within a request
 			let job = this.jobs.get(key);
 			if (!job) {
 				const hit = this.cache.results[key];
 				job = hit
-					? {key, members, status: 'done', progress: 1, result: hit.result, seconds: hit.seconds, where: hit.where, cached: true}
-					: {key, members, status: 'queued', progress: 0, message: 'Queued', priority: p, queuedAt: Date.now()};
+					? {key, members, field, status: 'done', progress: 1, result: hit.result, seconds: hit.seconds, where: hit.where, cached: true}
+					: {key, members, field, status: 'queued', progress: 0, message: 'Queued', priority: p, queuedAt: Date.now(), spotTries: 0};
 				this.jobs.set(key, job);
 				if (!hit) added++;
 			} else if (job.status === 'error') {
-				Object.assign(job, {status: 'queued', progress: 0, message: 'Queued', error: undefined, cloudFailed: false});
+				Object.assign(job, {status: 'queued', progress: 0, message: 'Queued', error: undefined, cloudFailed: false, spotTries: 0});
 				added++;
 			}
 			if (requested) job.requested = true;
@@ -143,14 +160,14 @@ class Tuner {
 		return keys.map(key => {
 			const j = this.jobs.get(key);
 			if (!j) return {key, status: 'unknown'};
-			const {members, priority, queuedAt, cloudRun, cloudFailed, requested, token, ...pub} = j;
+			const {members, priority, queuedAt, cloudRun, cloudFailed, requested, token, spotTries, ...pub} = j;
 			return pub;
 		});
 	}
 
 	/**
-	 * The player's collection changed: tune the teams the Team Builder will show for it, with and without
-	 * Megas (the current setting first), before they are asked for.
+	 * The player's collection changed: tune the teams the Team Builder will show for it against the ladder and
+	 * against the equilibrium mix, with and without Megas (the current setting first), before they are asked for.
 	 */
 	async setCollection(owned, includeMegas = true) {
 		if (!this.teamModule) {
@@ -164,7 +181,7 @@ class Tuner {
 			const teams = buildTeams(this.results, ownedSet, {scorer: this.scorer, teams: 5, includeMegas: megas})
 				.filter(t => t.members.length >= 3)
 				.map(t => assignSets(this.results, t.members).map(m => ({entryId: m.entry.id, set: m.set})));
-			keys.push(...this.request(teams, megas === includeMegas ? 1 : 0));
+			for (const field of ['ladder', 'equilibrium']) keys.push(...this.request(teams, megas === includeMegas ? 1 : 0, false, field));
 		}
 		// teams of an older collection that haven't started yet are no longer wanted
 		const wanted = new Set(keys);
@@ -216,7 +233,7 @@ class Tuner {
 		if (this.useLambda()) {
 			while (this.lambdaActive < LAMBDA_TEAMS_AT_ONCE) {
 				// includes teams an EC2 batch is still on, once someone wants them now (it finishes first, the other stops)
-				const job = this.pending().find(j => (forLambda(j) || j.cloudFailed) &&
+				const job = this.pending().find(j => (forLambda(j) || (j.cloudFailed && !spotOnly(j))) &&
 					(j.status === 'queued' || (j.status === 'running' && j.where === 'cloud')));
 				if (!job) return;
 				job.cloudRun = null;
@@ -229,7 +246,7 @@ class Tuner {
 			return;
 		}
 		if (this.localBusy) return;
-		const job = this.pending().find(j => j.status === 'queued' && (!this.cloud.enabled || j.cloudFailed));
+		const job = this.pending().find(j => j.status === 'queued' && (!this.cloud.enabled || (j.cloudFailed && !spotOnly(j))));
 		if (!job) return;
 		this.localBusy = true;
 		await this.tuneHere(job, this.getPool(), 'local', 'Tuning on this computer…');
@@ -244,6 +261,7 @@ class Tuner {
 		try {
 			const {refineTeam} = require('./refine');
 			const result = await refineTeam(pool, this.results, job.members, {
+				...fieldOpts(this.results, job.field),
 				budget: BUDGET,
 				priority: job.priority,
 				token: job.token,
@@ -307,58 +325,101 @@ class Tuner {
 		this.cloud.timer = setTimeout(() => this.launchCloud(), Number(process.env.TUNE_CLOUD_DEBOUNCE_MS) || 8000);
 	}
 
+	/** Queued teams an EC2 batch should take. */
+	cloudQueue() {
+		const lambda = this.useLambda();
+		return this.pending().filter(j => j.status === 'queued' && !j.cloudRun && !j.cloudFailed && !(lambda && forLambda(j)));
+	}
+
+	/** A Spot-only tuning lost its machine (or got none): try another, or give up after SPOT_TRIES. */
+	spotFailed(j, why) {
+		j.spotTries = (j.spotTries || 0) + 1;
+		if (j.spotTries >= SPOT_TRIES) Object.assign(j, {status: 'error', error: `No Spot machine finished it (${why})`, cloudRun: null});
+		else Object.assign(j, {status: 'queued', cloudRun: null, where: 'cloud', message: 'Retrying on another cloud machine…'});
+	}
+
 	async launchCloud() {
 		const c = this.cloud;
 		if (c.launching) { this.scheduleCloud(); return; }
-		const lambda = this.useLambda();
-		const jobs = this.pending().filter(j => j.status === 'queued' && !j.cloudRun && !j.cloudFailed && !(lambda && forLambda(j)));
+		const jobs = this.cloudQueue();
 		if (!jobs.length) return;
 		const cap = Number(process.env.TUNE_CLOUD_DAILY) || 40;
-		if (c.runs.size >= 3 || this.launchesToday() >= cap) {
-			if (this.launchesToday() >= cap) {
-				console.log(`Cloud tuning: daily cap of ${cap} launches reached; tuning on this computer.`);
-				for (const j of jobs) j.cloudFailed = true;
-				this.runLocal();
-			} else this.scheduleCloud();
+		if (this.launchesToday() >= cap) {
+			console.log(`Cloud tuning: daily cap of ${cap} launches reached.`);
+			for (const j of jobs) {
+				if (spotOnly(j)) Object.assign(j, {status: 'error', error: `Daily cap of ${cap} cloud machines reached; try again tomorrow`});
+				else j.cloudFailed = true;
+			}
+			this.runLocal();
 			return;
 		}
+		if (c.runs.size >= MAX_BOXES) { this.scheduleCloud(); return; }
+		// most wanted first, TEAMS_PER_BOX teams per machine, as many machines as are free
+		const boxes = [];
+		for (let i = 0; i < jobs.length && boxes.length < MAX_BOXES - c.runs.size; i += TEAMS_PER_BOX) boxes.push(jobs.slice(i, i + TEAMS_PER_BOX));
 		c.launching = true;
-		const nonce = Date.now().toString(36);
+		try {
+			for (const box of boxes) {
+				if (this.launchesToday() >= cap) break;
+				await this.launchBox(box);
+			}
+		} finally {
+			c.launching = false;
+		}
+		this.runLocal();
+		if (this.cloudQueue().length) this.scheduleCloud();
+	}
+
+	async launchBox(jobs) {
+		const c = this.cloud;
+		const nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 		const inFile = `out/tune-${nonce}.json`;
 		fs.mkdirSync(path.join(ROOT, 'out'), {recursive: true});
-		fs.writeFileSync(path.join(ROOT, inFile), JSON.stringify({budget: BUDGET, teams: jobs.map(j => ({key: j.key, members: j.members}))}));
+		fs.writeFileSync(path.join(ROOT, inFile), JSON.stringify({budget: BUDGET,
+			teams: jobs.map(j => ({key: j.key, members: j.members, field: j.field}))}));
 		for (const j of jobs) Object.assign(j, {cloudRun: 'launching', where: 'cloud', message: 'Starting a cloud machine…'});
-		const day = new Date().toISOString().slice(0, 10);
-		this.cache.launches = {[day]: this.launchesToday() + 1}; // only today's count matters
-		this.saveCache();
-		let runId = null;
+		// the field data ships with the code (web/data/results.json always does)
+		const files = [inFile];
+		if (jobs.some(j => j.field === 'ladder')) files.push('web/data/field-ladder.json');
+		if (jobs.some(j => j.field === 'equilibrium')) files.push('web/data/strategies.json');
+		const types = (process.env.TUNE_INSTANCE_TYPES || process.env.TUNE_INSTANCE_TYPE || 'c7g.16xlarge c8g.16xlarge m8g.16xlarge c7gn.16xlarge').split(/\s+/).filter(Boolean);
+		let runId = null, lastErr = '';
 		try {
-			const out = await sh('bash', [path.join(ROOT, 'aws', 'launch.sh')], {
-				cwd: ROOT, timeout: 5 * 60 * 1000,
-				env: {
-					...process.env, KEEP_LAST_RUN: '1', MAX_HOURS: '2', EXTRA_FILES: inFile,
-					INSTANCE_TYPE: process.env.TUNE_INSTANCE_TYPE || 'c7g.16xlarge',
-					COMMAND: `node sim/tune-batch.js ${inFile} out/tuned.json`,
-				},
-			});
-			runId = (out.match(/^Run (\S+):/m) || [])[1];
-			if (!runId) throw new Error('launch.sh did not report a run id');
-			console.log(`Cloud tuning run ${runId}: ${jobs.length} team(s)`);
-		} catch (e) {
-			console.error('Cloud launch failed, tuning on this computer instead:', (e.stderr || e.message || '').toString().trim().split('\n').slice(-3).join(' | '));
-			for (const j of jobs) Object.assign(j, {cloudRun: null, cloudFailed: true, where: 'local', message: 'Queued on this computer'});
+			for (const type of types) {
+				const day = new Date().toISOString().slice(0, 10);
+				this.cache.launches = {[day]: this.launchesToday() + 1}; // only today's count matters
+				this.saveCache();
+				try {
+					const out = await sh('bash', [path.join(ROOT, 'aws', 'launch.sh')], {
+						cwd: ROOT, timeout: 5 * 60 * 1000,
+						env: {
+							...process.env, KEEP_LAST_RUN: '1', MAX_HOURS: '2', EXTRA_FILES: files.join(' '), INSTANCE_TYPE: type,
+							COMMAND: `node sim/tune-batch.js ${inFile} out/tuned.json`,
+						},
+					});
+					runId = (out.match(/^Run (\S+):/m) || [])[1];
+					if (!runId) throw new Error('launch.sh did not report a run id');
+					console.log(`Cloud tuning run ${runId} (${type}): ${jobs.length} team(s)`);
+					break;
+				} catch (e) {
+					lastErr = (e.stderr || e.message || '').toString().trim().split('\n').slice(-3).join(' | ');
+					// no Spot capacity for this type: try the next one; anything else won't get better
+					if (!/InsufficientInstanceCapacity|MaxSpotInstanceCountExceeded|capacity/i.test(lastErr)) break;
+				}
+			}
 		} finally {
 			fs.rmSync(path.join(ROOT, inFile), {force: true});
-			c.launching = false;
 		}
 		if (runId) {
 			for (const j of jobs) Object.assign(j, {cloudRun: runId, message: 'Starting a cloud machine…'});
 			c.runs.set(runId, {id: runId, keys: jobs.map(j => j.key), started: Date.now()});
 			this.pollCloud(runId);
+			return;
 		}
-		this.runLocal();
-		if (this.pending().some(j => j.status === 'queued' && !j.cloudRun && !j.cloudFailed && !(this.useLambda() && forLambda(j)))) {
-			this.scheduleCloud();
+		console.error('Cloud launch failed:', lastErr);
+		for (const j of jobs) {
+			if (spotOnly(j)) this.spotFailed(j, 'launch failed');
+			else Object.assign(j, {cloudRun: null, cloudFailed: true, where: 'local', message: 'Queued on this computer'});
 		}
 	}
 
@@ -395,11 +456,13 @@ class Tuner {
 			for (const k of unfinished) {
 				const j = this.jobs.get(k);
 				if (j && j.status !== 'done' && j.status !== 'error') {
-					Object.assign(j, {status: 'queued', cloudRun: null, cloudFailed: true, where: 'local', message: 'Cloud run ended early; tuning on this computer'});
+					if (spotOnly(j)) this.spotFailed(j, st || 'timed out');
+					else Object.assign(j, {status: 'queued', cloudRun: null, cloudFailed: true, where: 'local', message: 'Cloud run ended early; tuning on this computer'});
 				}
 			}
 			if (unfinished.length) console.error(`Cloud tuning run ${runId} ended (${st || 'timed out'}) with ${unfinished.length} team(s) unfinished`);
 			this.runLocal();
+			if (this.cloudQueue().length) this.scheduleCloud();
 			return;
 		}
 		setTimeout(() => this.pollCloud(runId), 4000);

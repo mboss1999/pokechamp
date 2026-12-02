@@ -3,7 +3,8 @@
 //
 //   node sim/tune-batch.js <input.json> <output.json>
 //
-// input:  {budget, teams: [{key, members: [{entryId, set}]}]}   (in priority order, most wanted first)
+// input:  {budget, teams: [{key, members: [{entryId, set}], field?}]}   (in priority order, most wanted first;
+//         field: 'meta' (default), 'ladder' or 'equilibrium', see sim/opponents.js)
 // output: {done: {key: refineTeam result}, progress: {key: [fraction, message]}, failed: {key: message}}
 // The output is rewritten as teams progress. When RUN_OUT is set (by aws/launch.sh) it is also uploaded to
 // $RUN_OUT/<output file name> within a few seconds of every change, so the app can show results as they land.
@@ -13,6 +14,7 @@ const path = require('path');
 const {execFile} = require('child_process');
 const {Pool} = require('./pool');
 const {refineTeam} = require('./refine');
+const {makeOpponents, AGENTS} = require('./opponents');
 
 const [inFile, outFile] = process.argv.slice(2);
 if (!inFile || !outFile) {
@@ -50,7 +52,9 @@ const timer = setInterval(() => { if (dirty) upload(); }, 3000);
 	await Promise.all(input.teams.map(async (t, i) => {
 		const started = Date.now();
 		try {
+			const field = t.field || 'meta';
 			const r = await refineTeam(pool, results, t.members, {
+				...(field === 'meta' ? {} : {opponents: makeOpponents(results, field), ...AGENTS[field]}),
 				budget: input.budget || 'normal',
 				priority: input.teams.length - i, // earlier teams' battles go first
 				onProgress: (p, msg) => {

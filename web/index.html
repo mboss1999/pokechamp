@@ -63,6 +63,10 @@
 		<section id="teams" class="view" hidden>
 			<div class="toolbar">
 				<label class="check"><input type="checkbox" id="include-megas" checked> Use Mega Evolutions</label>
+				<div class="mode field-mode" role="group" aria-label="Sets built for" id="field-mode">
+					<button data-field="ladder" aria-pressed="true" title="Sets tuned to win against what Champions ranked players bring now">Beat the ladder</button>
+					<button data-field="equilibrium" aria-pressed="false" title="Sets tuned against the equilibrium mix: hold up whatever opponents bring">Equilibrium</button>
+				</div>
 				<div class="spacer"></div>
 				<button id="build" class="primary">Build best teams</button>
 			</div>
@@ -89,6 +93,7 @@
 				</label>
 				<label id="dt-budget-label">Analysis
 					<select id="dt-budget">
+						<option value="library">My problem library · instant</option>
 						<option value="quick">Quick · ~15 s</option>
 						<option value="normal" selected>Normal · ~15 s</option>
 						<option value="strong">Strong AI · ~1.5 min</option>
@@ -100,10 +105,12 @@
 			<textarea id="dt-team-paste" rows="10" spellcheck="false" placeholder="Paste your six in Showdown format" hidden></textarea>
 			<textarea id="dt-opp-paste" rows="4" spellcheck="false" placeholder="Opposing species, one per line (or a Showdown export)" hidden></textarea>
 			<p class="hint" id="dt-error"></p>
+			<div id="dt-library"></div>
 			<p class="hint">You see only their species, as at team preview in Champions. Choose three (the first leads) and lock in;
 				you'll see what your pick cost in win rate and why. <b>Instant drills</b> were analysed ahead of time:
 				the Strongest teams against real teams top players brought on the ladder. <b>Your teams</b> are analysed live while
-				you think, and the next matchup is prepared while you review. Keys: 1–6 pick, Shift+1–6 lead, Enter lock in, N next.</p>
+				you think, and the next matchup is prepared while you review, or practise against your team's <b>problem library</b>:
+				problems the strong AI precomputed on a cloud machine for a few cents each, ready instantly. Keys: 1–6 pick, Shift+1–6 lead, Enter lock in, N next.</p>
 			<div id="dt-board"></div>
 			<div id="dt-history"></div>
 		</section>
