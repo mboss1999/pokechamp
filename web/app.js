@@ -1,4 +1,4 @@
-import {makeScorer, buildTeams, withProvenTeams, assignSets, showdownText} from './team.js';
+import {makeScorer, buildTeams, strongestTeams, withoutStrongest, assignSets, showdownText} from './team.js';
 import {$, esc, pct, pctClass, margin, sprite, typeBadges, displayName, setBox} from './ui.js';
 import {initTrainer} from './trainer.js';
 
@@ -121,8 +121,10 @@ function detailRow(s) {
 }
 
 // Teams currently on screen, each with its member sets and its tuning (precomputed by the server). Teams from the
-// Strongest teams tab that the collection can build carry `proven` (their full-battle result against the ladder).
+// Strongest teams tab that the collection can build carry `proven` (kind 'ladder' or 'equilibrium', with its result).
 let shownTeams = [];
+// Strongest teams the collection can't build yet, listed under their section with what's missing.
+let unbuildable = [];
 
 function renderTeams(teams) {
 	const box = $('#team-results');
@@ -134,11 +136,10 @@ function renderTeams(teams) {
 		box.innerHTML = `<div class="empty">You own ${owned.size} Pokémon. Press <b>Build best teams</b>.</div>`;
 		return;
 	}
-	if (!teams.length) {
-		box.innerHTML = `<div class="empty">No team could be built from your collection with these settings.</div>`;
-		return;
-	}
-	teams = withProvenTeams(results, strategies?.ladder?.teams, owned, teams, {includeMegas: $('#include-megas').checked});
+	const strongest = DOUBLES ? [] : strongestTeams(results, strategies, owned, {includeMegas: $('#include-megas').checked});
+	const buildable = strongest.filter(t => !t.missing.length && !t.megaOff);
+	unbuildable = strongest.filter(t => t.missing.length || t.megaOff);
+	teams = [...buildable, ...withoutStrongest(results, teams, buildable)];
 	shownTeams = teams.map(t => t.proven
 		? {team: t, proven: t.proven, refine: null,
 			members: t.proven.members.map(m => ({entry: results.entries[m.index], set: m.set, isAlt: false}))}
@@ -149,16 +150,53 @@ function renderTeams(teams) {
 	if (!DOUBLES) fetchTunings(); // team tuning is singles-only so far
 }
 
+const STRONGEST_SECTIONS = {
+	ladder: {title: "Best against today's ladder",
+		hint: 'The teams that win most in full 6v6 battles against what Champions ranked players bring now (strong AI, with sets tuned against the ladder).'},
+	equilibrium: {title: 'Best equilibrium teams',
+		hint: "The theoretically strongest mix of teams: no team found beats it by much, whatever the meta does. Heaviest weight first; play them in these proportions, since any single one can be exploited by an opponent who knows you'll bring it."},
+};
+
+function unbuildableHtml(kind) {
+	const list = unbuildable.filter(t => t.kind === kind);
+	if (!list.length) return '';
+	const why = t => [
+		t.missing.length ? `missing ${t.missing.map(esc).join(', ')}` : '',
+		t.megaOff ? 'uses a Mega Evolution' : '',
+	].filter(Boolean).join(' · ');
+	return `<div class="card unbuildable"><h3>Not buildable from your collection yet</h3><ul>${list.map(t => {
+		const mons = t.proven.members.map(m => results.entries[m.index]);
+		return `<li><span class="mons">${mons.map(e => sprite(e)).join('')}</span><span><b>${strongestLabel(t.proven)}</b> · ${strongestScore(t.proven)}<br>
+			<span class="${t.missing.length ? 'bad' : 'hint'}">${why(t)}</span></span></li>`;
+	}).join('')}</ul><button class="ghost" data-tab-link="strongest">See their sets on the Strongest teams tab</button></div>`;
+}
+
+const strongestLabel = p => p.kind === 'ladder' ? `Ladder team ${p.rank}` : `Equilibrium team ${p.rank}`;
+const strongestScore = p => p.kind === 'ladder'
+	? `wins ${pct(p.winRate)} against ladder teams`
+	: `weight ${pct(p.weight || 0)} of the mix`;
+
 function drawTeams() {
 	const box = $('#team-results');
-	const nProven = shownTeams.filter(st => st.proven).length;
 	const order = DOUBLES ? 'by the quick 1v1 estimate'
 		: reranked ? 'by their win rate in full 6v6 battles against meta teams'
 		: 'by the quick 1v1 estimate until their full-battle tuning finishes, then by their full-battle win rate';
-	const note = (nProven ? `${nProven > 1 ? `Teams 1–${nProven} are` : 'Team 1 is'} on the Strongest teams tab: proven in full battles against the ladder. ` : '') +
-		`${nProven ? 'The others are' : 'Teams are'} ranked ${order}.`;
-	box.innerHTML = `<p class="hint">${note}</p>` +
-		shownTeams.map((_, n) => `<section class="team" id="team-${n}">${teamHtml(n)}</section>`).join('');
+	const card = n => `<section class="team" id="team-${n}">${teamHtml(n)}</section>`;
+	let html = '';
+	if (!DOUBLES && strategies) {
+		for (const kind of ['ladder', 'equilibrium']) {
+			const idx = shownTeams.map((st, n) => st.proven?.kind === kind ? n : -1).filter(n => n >= 0);
+			if (!idx.length && !unbuildable.some(t => t.kind === kind)) continue;
+			html += `<h2 class="section">${STRONGEST_SECTIONS[kind].title}</h2><p class="hint">${STRONGEST_SECTIONS[kind].hint}</p>` +
+				idx.map(card).join('') + unbuildableHtml(kind);
+		}
+		html += `<h2 class="section">Built from your collection</h2>`;
+	}
+	const own = shownTeams.map((st, n) => st.proven ? -1 : n).filter(n => n >= 0);
+	html += own.length ? `<p class="hint">Ranked ${order}.</p>` + own.map(card).join('')
+		: shownTeams.length ? `<p class="hint">Every team the builder found is already listed above.</p>`
+		: `<div class="empty">No team could be built from your collection with these settings.</div>`;
+	box.innerHTML = html;
 }
 
 // Once every builder team's tuning has finished, rank them by their full-battle win rate against meta teams (every
@@ -265,7 +303,7 @@ function teamHtml(n) {
 	const tuned = st.refine?.result && !st.refine.result.revertedTuning;
 	return `
 		<div class="team-head">
-			<h2>Team ${n + 1}${st.proven ? ' <span class="good">· Strongest teams</span>' : ''}</h2>
+			<h2>Team ${n + 1}${st.proven ? ` <span class="good">· ${strongestLabel(st.proven)}</span>` : ''}</h2>
 			<span class="score" title="Weighted by how strong each opponent is in the simulations">
 				Two solid answers to <b>${pct(sum.covered)}</b> of the meta · average answer margin ${margin(sum.answer)}</span>
 			<div class="spacer"></div>
@@ -275,7 +313,7 @@ function teamHtml(n) {
 		<div class="members">${members.map(m => `<div class="card member${m.changes.length ? ' tuned' : ''}">
 			<div class="mon">${sprite(m.entry)}<div><span class="name">${esc(displayName(m.entry))}</span><br>${typeBadges(m.entry.types)}</div></div>
 			${setBox(m.entry, m.set, {copy: true, note: m.isAlt && !m.changes.length ? 'Alternate item (Item Clause)' : ''})}
-			${m.changes.length ? `<div class="changes"><b>Tuned ${st.proven ? 'against the ladder' : 'for this team'}</b>${m.changes.map(c => `<div>${esc(c)}</div>`).join('')}</div>` : ''}
+			${m.changes.length ? `<div class="changes"><b>Tuned ${st.proven ? (st.proven.kind === 'ladder' ? 'against the ladder' : 'in the equilibrium search') : 'for this team'}</b>${m.changes.map(c => `<div>${esc(c)}</div>`).join('')}</div>` : ''}
 			${m.usage ? `<div class="usage">Brought ${pct(m.usage.bringRate)} · Leads ${pct(m.usage.leadRate)}</div>` : ''}
 		</div>`).join('')}</div>
 		<div class="card cover-wrap">
@@ -290,6 +328,14 @@ function teamHtml(n) {
 const pts = x => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}`;
 
 function provenPanel(p) {
+	if (p.kind === 'equilibrium') {
+		const eq = strategies.equilibrium;
+		return `<div class="refine card done">
+			<div class="refine-text">Weight <b>${pct(p.weight || 0)}</b> in the equilibrium mix · wins ${pct(p.vsMix)} against the mix
+				<span class="hint">(strong AI, full 6v6 battles; ${eq.converged ? 'converged' : 'search not fully converged, so a stronger team may still exist'};
+				built from ${eq.population} teams). Not measured against today's ladder: its strength is that it holds up whatever opponents bring.</span></div>
+		</div>`;
+	}
 	const threats = (p.threats || []).map(t => {
 		const e = results.entries[scorer.index.get(t.entryId)];
 		return e ? `<li>${sprite(e)}${esc(displayName(e))}<span class="pct ${pctClass(t.winRate)}">${pct(t.winRate)}</span></li>` : '';
@@ -482,6 +528,8 @@ function wire() {
 	$('#include-megas').addEventListener('change', syncCollection);
 	$('#team-results').addEventListener('click', ev => {
 		if (ev.target.closest('[data-refine-retry]')) fetchTunings();
+		const link = ev.target.closest('[data-tab-link]');
+		if (link) selectTab(link.dataset.tabLink);
 	});
 	document.addEventListener('click', ev => {
 		const btn = ev.target.closest('[data-copy]');

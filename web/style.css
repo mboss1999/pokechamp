@@ -222,3 +222,9 @@ dialog textarea { width: 100%; font-family: ui-monospace, Menlo, monospace; font
 	.set-col, td.set { display: none; }
 }
 h2.section { margin: 18px 0 4px; font-size: 18px; }
+.unbuildable { margin: 0 0 16px; }
+.unbuildable h3 { margin: 0 0 8px; font-size: 14px; }
+.unbuildable ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.unbuildable li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.unbuildable .mons { display: flex; flex-wrap: wrap; }
+.unbuildable .mons img { width: 40px; height: 40px; image-rendering: pixelated; object-fit: contain; }

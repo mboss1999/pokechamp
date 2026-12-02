@@ -212,23 +212,45 @@ export function buildTeams(results, owned, opts = {}) {
 }
 
 /**
- * Builder teams plus the measured teams (the Strongest teams tab's ladder teams, strategies.json) that the owned
- * species can build. Those were scored in full battles, so they go first, as {members, proven: {...team, members:
- * [{...member, index}]}}; a builder team with the same six species is dropped.
+ * The Strongest teams tab's teams (strategies.json) checked against the collection: the best teams against the ladder
+ * (in their ranked order) and the equilibrium teams (heaviest weight first). Each comes back as {kind: 'ladder' |
+ * 'equilibrium', rank, members: [entry index], proven: {...team, kind, rank, members: [{...member, index}]}, missing:
+ * [species not owned], megaOff: uses a Mega while Megas are switched off}. Teams the roster no longer has are skipped;
+ * a team already listed under the ladder isn't repeated under the equilibrium.
  */
-export function withProvenTeams(results, ladderTeams, owned, teams, opts = {}) {
+export function strongestTeams(results, strategies, owned, opts = {}) {
 	const {entries} = results;
 	const index = new Map(entries.map((e, i) => [e.id, i]));
-	const proven = [];
-	for (const t of ladderTeams || []) {
-		const members = t.members.map(m => ({...m, index: index.get(m.entryId)}));
-		if (members.some(m => m.index === undefined)) continue;
-		if (members.some(m => !owned.has(entries[m.index].species) || (opts.includeMegas === false && entries[m.index].megaItem))) continue;
-		proven.push({members: members.map(m => m.index), proven: {...t, members}});
+	const key = members => members.map(i => entries[i].species).sort().join('|');
+	const seen = new Set(), out = [];
+	const lists = [
+		['ladder', strategies?.ladder?.teams || []],
+		['equilibrium', [...(strategies?.equilibrium?.teams || [])].sort((a, b) => (b.weight || 0) - (a.weight || 0))],
+	];
+	for (const [kind, teams] of lists) {
+		teams.forEach((t, i) => {
+			const members = t.members.map(m => ({...m, index: index.get(m.entryId)}));
+			if (members.some(m => m.index === undefined)) return;
+			const idx = members.map(m => m.index);
+			if (seen.has(key(idx))) return;
+			seen.add(key(idx));
+			out.push({
+				kind, rank: i + 1, members: idx,
+				proven: {...t, kind, rank: i + 1, members},
+				missing: [...new Set(idx.map(j => entries[j].species).filter(sp => !owned.has(sp)))],
+				megaOff: opts.includeMegas === false && idx.some(j => entries[j].megaItem),
+			});
+		});
 	}
-	const key = t => t.members.map(m => entries[m].species).sort().join('|');
-	const seen = new Set(proven.map(key));
-	return [...proven, ...teams.filter(t => !seen.has(key(t)))];
+	return out;
+}
+
+/** Builder teams minus any with the same six species as a buildable Strongest team (that one is shown instead). */
+export function withoutStrongest(results, teams, strongest) {
+	const {entries} = results;
+	const key = members => members.map(i => entries[i].species).sort().join('|');
+	const seen = new Set(strongest.map(t => key(t.members)));
+	return teams.filter(t => !seen.has(key(t.members)));
 }
 
 /** Choose a set for each member so no two share an item (Item Clause). */
