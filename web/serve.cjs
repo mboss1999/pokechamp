@@ -13,10 +13,6 @@
 //   GET  /api/draft/<id>    -> {status, progress, message, result?, error?}; result is the team preview analysis (sim/draft.js)
 //   POST /api/draft/<id>/grade {option} -> strong analyses value only their contested corner; this values one more
 //                           option (the player's pick) against the opponent's equilibrium replies. Poll GET as before.
-//   POST /api/draft-library {mine | minePaste} -> {key, problems: [{theirs, result, ...}], build, history, estimates,
-//                           launchesLeft}: the team's precomputed practice problems (sim/draft-library.js)
-//   POST /api/draft-library/build {mine | minePaste, count} -> the same, with a batch of `count` more problems starting
-//                           on a cloud machine (409 with {error} if it can't)
 //   POST /api/battle        {mine | minePaste, theirs: [species], ai: 'normal'|'strong', pick?: [slot] lead first}
 //                           -> the battle's view (sim/practice.js): a live battle against the AI, the opponent's sets
 //                           drawn from the meta. With `pick` the team preview is already made (a draft played out).
@@ -32,7 +28,6 @@ const ROOT = __dirname;
 const PORT = Number(process.argv[2] || process.env.PORT || 5173);
 const RESULTS = path.join(ROOT, 'data', 'results.json');
 const TUNED = path.join(ROOT, 'data', 'tuned.json');
-const LIBRARY = path.join(ROOT, 'data', 'draft-library.json');
 const TYPES = {
 	'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
 	'.json': 'application/json; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml',
@@ -249,37 +244,6 @@ async function gradeDraft(req, res, jobId) {
 	}
 }
 
-// ------------------------------------------------------------------ draft problem library
-
-let library = null;
-function getLibrary() {
-	if (!library) {
-		const {DraftLibrary} = require('../sim/draft-library');
-		library = new DraftLibrary({resultsPath: RESULTS, file: LIBRARY, ladderPath: path.join(ROOT, 'data', 'ladder-teams.json')});
-	}
-	return library;
-}
-
-/** POST /api/draft-library {mine | minePaste} and .../build {..., count}: a team's precomputed problems. */
-async function draftLibrary(req, res, build) {
-	const body = await readJson(req, res);
-	if (!body) return;
-	let mine;
-	try {
-		mine = parseMine(JSON.parse(fs.readFileSync(RESULTS, 'utf8')), body);
-	} catch (e) {
-		sendJson(res, 400, {error: e.message});
-		return;
-	}
-	const lib = getLibrary();
-	await lib.ready;
-	try {
-		sendJson(res, 200, build ? await lib.build(mine, body.count) : await lib.status(mine));
-	} catch (e) {
-		sendJson(res, 409, {error: e.message});
-	}
-}
-
 // ------------------------------------------------------------------ battle practice
 
 const battles = new Map();
@@ -367,10 +331,6 @@ http.createServer((req, res) => {
 	if (url === '/api/tune' && req.method === 'GET') {
 		const keys = (new URL(req.url, 'http://x').searchParams.get('keys') || '').split(',').filter(Boolean).slice(0, 40);
 		sendJson(res, 200, {jobs: getTuner().status(keys)});
-		return;
-	}
-	if ((url === '/api/draft-library' || url === '/api/draft-library/build') && req.method === 'POST') {
-		draftLibrary(req, res, url.endsWith('/build')).catch(e => sendJson(res, 500, {error: e.message}));
 		return;
 	}
 	if (url === '/api/draft' && req.method === 'POST') {
