@@ -391,6 +391,42 @@ function renderBoard() {
 		${d.locked ? verdictHtml(d) : ''}`;
 }
 
+/**
+ * Whole-percent share of an option in my equilibrium mix, renormalised over the options shown (mix > 1%) and
+ * rounded so the shares add up to exactly 100 (largest remainder). 0 for options outside the mix.
+ */
+function mixShare(x, support) {
+	if (!support.includes(x)) return 0;
+	if (!support._shares) {
+		const tot = support.reduce((t, s) => t + s.mix, 0);
+		const raw = support.map(s => 100 * s.mix / tot);
+		const out = raw.map(Math.floor);
+		const order = raw.map((r, i) => i).sort((a, b) => (raw[b] - out[b]) - (raw[a] - out[a]));
+		for (let k = 0; k < 100 - out.reduce((t, v) => t + v, 0); k++) out[order[k]]++;
+		support._shares = new Map(support.map((s, i) => [s, out[i]]));
+	}
+	return support._shares.get(x);
+}
+
+/** How often to pick each option of the optimal (equilibrium) mix, with my pick's place in it. */
+function mixHtml(res, o, support) {
+	const rows = support.slice().sort((a, b) => b.mix - a.mix);
+	const mine = mixShare(o, support);
+	const intro = rows.length > 1
+		? `Against an opponent who drafts well, don't always bring the same three: pick each of these at random, this often. They win about equally (${pct(res.value)}) against their best mix, and mixing keeps them from reading your pick.`
+		: `One pick is best here: bring it every time.`;
+	return `<div class="mix">
+		<h3>How often to pick each</h3>
+		<p class="hint">${intro} ${mine ? `<b>Your pick is in the mix (${mine}% of the time).</b>` : 'Your pick is not in the mix.'}</p>
+		<table class="mini"><thead><tr><th>Lead</th><th>Back</th><th class="num">Pick</th><th class="mix-bar-col"></th></tr></thead><tbody>
+		${rows.map(x => `<tr class="${x === o ? 'mine' : ''}"><td>${esc(x.lead)}</td><td>${esc(x.back.join(' + '))}</td>
+			<td class="num"><b>${mixShare(x, support)}%</b></td>
+			<td class="mix-bar-col"><div class="bar"><div style="width:${mixShare(x, support)}%"></div></div></td></tr>`).join('')}
+		</tbody></table>
+		${rows.length > 1 && !res.strong ? '<p class="hint">With the fast AI the exact split is rough; options a few points apart can swap places. Use Strong for a mix you can rely on.</p>' : ''}
+	</div>`;
+}
+
 function verdictHtml(d) {
 	const j = d.analysis.job;
 	if (j.status === 'running') return `<div class="card"><b>Locked in.</b> ${j.grading ? 'Your pick is outside the options the strong AI analysed first, so it is grading it now…' : 'Waiting for the analysis to finish…'}</div>`;
@@ -416,14 +452,14 @@ function verdictHtml(d) {
 			<h3>${why.mistake ? 'Why it cost points' : 'Why it works'}</h3>
 			<ul>${why.points.map(p => `<li class="why-${p.tone}">${p.html}</li>`).join('')}</ul>
 		</div>
-		<p class="hint">Against an opponent who picks well, the best play mixes ${support.length > 1 ? 'these options; they are equally good' : 'nothing: one option is best'}:
-			${support.map(x => `${nameOf(x.option)} (${pct(x.mix)})`).join(' · ')}</p>
+		${mixHtml(res, o, support)}
 		<div class="verdict-grid">
 			<div>
 				<h3>Best options</h3>
-				<table class="mini"><thead><tr><th>#</th><th>Lead</th><th>Back</th><th class="num">Win</th></tr></thead><tbody>
+				<table class="mini"><thead><tr><th>#</th><th>Lead</th><th>Back</th><th class="num">Win</th><th class="num" title="How often to pick it in the optimal mix">Pick</th></tr></thead><tbody>
 				${top.map(x => `<tr class="${x === o ? 'mine' : ''}"><td>${res.options.indexOf(x) + 1}</td><td>${esc(x.lead)}</td>
-					<td>${esc(x.back.join(' + '))}</td><td class="num">${pct(x.value)} <span class="muted">±${Math.round(196 * x.se)}</span></td></tr>`).join('')}
+					<td>${esc(x.back.join(' + '))}</td><td class="num">${pct(x.value)} <span class="muted">±${Math.round(196 * x.se)}</span></td>
+					<td class="num">${mixShare(x, support) ? `${mixShare(x, support)}%` : '<span class="muted">–</span>'}</td></tr>`).join('')}
 				</tbody></table>
 			</div>
 			<div>
