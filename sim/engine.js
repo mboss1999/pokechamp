@@ -24,6 +24,8 @@ const noop = () => {};
 
 const priors = new Map();
 function priorFor(resultsPath = DEFAULT_RESULTS) {
+	// a path from another machine (a job sent to Lambda) means this machine's own copy
+	if (!require('fs').existsSync(resultsPath)) resultsPath = DEFAULT_RESULTS;
 	if (!priors.has(resultsPath)) priors.set(resultsPath, setPrior(require(resultsPath)));
 	return priors.get(resultsPath);
 }
@@ -92,6 +94,8 @@ function runJob(job) {
 }
 
 function makeJobs(battle, viewer, rows, {D = 8, K = 8, policy = 'heuristic', resultsPath = DEFAULT_RESULTS, salt = 0, omniscient = false} = {}) {
+	// the default results file travels as no path: Lambda has its own copy, at another path
+	if (resultsPath && path.resolve(resultsPath) === path.resolve(DEFAULT_RESULTS)) resultsPath = undefined;
 	const state = battle.toJSON();
 	const log = state.log.slice();
 	state.log = [];
@@ -135,6 +139,15 @@ function summarize({jobs, D, K, rows}, results) {
 	// what the opponent tends to do, pooled over determinizations by label
 	const reply = new Map();
 	eq.ys.forEach((y, d) => y.forEach((p, j) => reply.set(colLabels[d][j], (reply.get(colLabels[d][j]) || 0) + p / Dn)));
+	// each option's win chance against each of their likely replies (averaged over the determinizations that have it):
+	// the "why" behind a value, e.g. "if they Earthquake, this wins 30%, the best option 70%"
+	const likely = [...reply.entries()].filter(([, p]) => p > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([l]) => l);
+	options.forEach((o, i) => {
+		o.vsReplies = likely.map(label => {
+			const vals = As.map((A, d) => colLabels[d].indexOf(label)).map((j, d) => j < 0 ? null : As[d][i][j]).filter(v => v !== null);
+			return {label, value: vals.reduce((a, b) => a + b, 0) / vals.length};
+		});
+	});
 	return {
 		value: eq.value, gap: eq.gap, determinizations: Dn, droppedDeterminizations: D - Dn, rolloutsPerCell: K,
 		options: options.sort((a, b) => b.value - a.value),

@@ -59,6 +59,18 @@ Simulation output folders (`out/`, `out-*/`) are not checked in. The app only ne
    ```
    (with `EXTRA_FILES` shipping the replays and chaos file). A bank built on older simulation results is ignored by the app.
 
+4. **Battle practice**: play a full battle against the AI (`sim/practice.js`, served by `web/serve.cjs`). As in
+   Champions you see their six species, then only what the battle reveals; their sets are drawn from the meta, so
+   you don't know them either. The AI is Normal (`heuristic2~v`) or Strong (`rollout4all~v`); like every simulated
+   pilot it sees your sets. Every decision you make is graded in the background by the analysis engine
+   (`sim/engine.js`) from your side of the table: their unseen sets and back Pokémon re-drawn 8 times, every (your
+   option, their reply) pair played out 8 times by heuristic2, the Bayesian game solved; a cost of 2+ points that is
+   still inside the noise is re-graded with 32 determinizations. About 4–10 s per decision on Lambda
+   (≈ 5k battles, well under a cent). The review lists your biggest errors with how your choice and the best one fare
+   against each of their likely replies. Grades show as you play, or only at the end. Keys: 1–4 moves, 5–6 switches,
+   M Mega Evolve. **Play this draft out** on Draft practice carries your three and lead into a battle against the
+   same opponent, so the draft and the battle are reviewed together. Team preview picked on this tab isn't graded.
+
 Your collection is stored in the browser (localStorage). Use **Import / export** to back it up.
 
 ### Tune & validate a team

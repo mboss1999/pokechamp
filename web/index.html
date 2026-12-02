@@ -21,6 +21,7 @@
 			<button role="tab" data-tab="teams" aria-selected="false">Build teams <span class="count" id="owned-count">0</span></button>
 			<button role="tab" data-tab="strongest" aria-selected="false">Strongest teams</button>
 			<button role="tab" data-tab="draft" aria-selected="false">Draft practice</button>
+			<button role="tab" data-tab="battle" aria-selected="false">Battle practice</button>
 		</nav>
 	</header>
 
@@ -105,6 +106,36 @@
 				you think, and the next matchup is prepared while you review. Keys: 1–6 pick, Shift+1–6 lead, Enter lock in, N next.</p>
 			<div id="dt-board"></div>
 			<div id="dt-history"></div>
+		</section>
+		<section id="battle" class="view" hidden>
+			<div class="toolbar">
+				<label>Your team <select id="bt-team"></select></label>
+				<label>Opponent
+					<select id="bt-opp">
+						<option value="random">Random ladder team</option>
+						<option value="paste">Paste a team I met…</option>
+					</select>
+				</label>
+				<label>AI
+					<select id="bt-ai">
+						<option value="normal">Normal (fast AI)</option>
+						<option value="strong" selected>Strong (rollout AI)</option>
+					</select>
+				</label>
+				<label class="check"><input type="checkbox" id="bt-live" checked> Grade as I play</label>
+				<div class="spacer"></div>
+				<button id="bt-start" class="primary">Start battle</button>
+			</div>
+			<textarea id="bt-team-paste" rows="10" spellcheck="false" placeholder="Paste your six in Showdown format" hidden></textarea>
+			<textarea id="bt-opp-paste" rows="4" spellcheck="false" placeholder="Opposing species, one per line (or a Showdown export)" hidden></textarea>
+			<p class="hint" id="bt-error"></p>
+			<p class="hint">Play a full battle against the AI. As in Champions you see only their six species, then whatever the
+				battle reveals; their sets are drawn from the meta, so you don’t know them either. Every decision you make is graded in
+				the background: what each option was worth against their likely replies, and what yours cost. Turn off
+				<b>Grade as I play</b> to see the grades only at the end. Keys: 1–4 moves, 5–6 switches, M Mega Evolve.
+				To review a draft and the battle it leads to together, press <b>Play this draft out</b> on the Draft practice tab.</p>
+			<div id="bt-board"></div>
+			<div id="bt-history"></div>
 		</section>
 	</main>
 

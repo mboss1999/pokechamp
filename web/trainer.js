@@ -17,7 +17,7 @@ const VERDICTS = [
 	{max: Infinity, label: 'Blunder', cls: 'bad'},
 ];
 
-let results, getBuiltTeams, entryByKey, entryById, vs1;
+let results, getBuiltTeams, entryByKey, entryById, vs1, playOut;
 let bank = null; // precomputed drills (instant)
 let ladderTeams = null; // real ladder teams' species, for live drills' opponents
 const SEEN_KEY = 'champions-draft-bank-seen-v1';
@@ -477,9 +477,23 @@ function verdictHtml(d) {
 		<div class="draft-actions">
 			<button class="primary" id="dt-next">${drill.random ? 'Next matchup' : 'New random matchup'}</button>
 			<button class="ghost" id="dt-retry">Pick again</button>
+			${playOut ? '<button class="ghost" id="dt-play">Play this draft out</button>' : ''}
 			<span class="hint keys">Keys: 1–6 pick · Shift+1–6 lead · Enter lock in · N next · R pick again</span>
 		</div>
 	</div>`;
+}
+
+/** Battle practice with the three just picked, against the same opponent; the draft's verdict travels along. */
+function playDraftOut(d) {
+	const t = d.team;
+	const body = t.paste ? {minePaste: t.paste}
+		: t.bank !== undefined ? {mine: bank.teams[t.bank].members}
+		: {mine: t.members.map(m => ({entryId: m.entry.id, set: m.set}))};
+	const res = d.analysis.job.result;
+	const o = res && pickedOption(d, res);
+	const v = o ? verdictFor(o.loss, o.lossSe) : null;
+	playOut({label: t.label, body, theirs: d.theirs, pick: d.selected.slice(),
+		draft: v ? {label: v.label, cls: v.cls, loss: o.loss} : null});
 }
 
 function renderHistory() {
@@ -534,6 +548,7 @@ async function loadOptional(file) {
 export function initTrainer(ctx) {
 	results = ctx.results;
 	getBuiltTeams = ctx.getBuiltTeams;
+	playOut = ctx.playOut;
 	entryById = new Map(results.entries.map(e => [e.id, e]));
 	vs1 = oneVsOneTable(results);
 	loadOptional('data/draft-bank.json').then(b => {
@@ -562,6 +577,7 @@ export function initTrainer(ctx) {
 		if (card) { toggle(Number(card.dataset.slot)); return; }
 		if (ev.target.closest('#dt-lock')) lockIn();
 		if (ev.target.closest('#dt-next')) nextMatchup();
+		if (ev.target.closest('#dt-play')) playDraftOut(drill);
 		if (ev.target.closest('#dt-retry')) {
 			drill.locked = false;
 			drill.selected = [];

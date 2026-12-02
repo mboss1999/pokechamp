@@ -12,6 +12,12 @@
 //   GET  /api/draft/<id>    -> {status, progress, message, result?, error?}; result is the team preview analysis (sim/draft.js)
 //   POST /api/draft/<id>/grade {option} -> strong analyses value only their contested corner; this values one more
 //                           option (the player's pick) against the opponent's equilibrium replies. Poll GET as before.
+//   POST /api/battle        {mine | minePaste, theirs: [species], ai: 'normal'|'strong', pick?: [slot] lead first}
+//                           -> the battle's view (sim/practice.js): a live battle against the AI, the opponent's sets
+//                           drawn from the meta. With `pick` the team preview is already made (a draft played out).
+//   GET  /api/battle/<id>   -> the view, with every decision's grade so far (grading runs in the background)
+//   POST /api/battle/<id>/choose {choice} -> the view after the AI has answered; 400 if the choice isn't legal
+//   POST /api/battle/<id>/forfeit -> the view
 
 const http = require('http');
 const fs = require('fs');
@@ -237,6 +243,63 @@ async function gradeDraft(req, res, jobId) {
 	}
 }
 
+// ------------------------------------------------------------------ battle practice
+
+const battles = new Map();
+const BATTLE_IDLE_MS = 6 * 3600 * 1000, MAX_BATTLES = 100;
+
+function pruneBattles() {
+	const now = Date.now();
+	for (const [id, b] of battles) if (now - b.touchedAt > BATTLE_IDLE_MS) battles.delete(id);
+	if (battles.size >= MAX_BATTLES) {
+		const oldest = [...battles.values()].sort((a, b) => a.touchedAt - b.touchedAt)[0];
+		battles.delete(oldest.id);
+	}
+}
+
+async function startBattle(req, res) {
+	const body = await readJson(req, res);
+	if (!body) return;
+	let pb;
+	try {
+		const results = JSON.parse(fs.readFileSync(RESULTS, 'utf8'));
+		const mine = parseMine(results, body);
+		const theirs = parseTheirs(results, body.theirs);
+		let pick = null;
+		if (body.pick !== undefined && body.pick !== null) {
+			pick = Array.isArray(body.pick) ? body.pick.map(Number) : [];
+			if (pick.length !== Math.min(3, mine.length) || new Set(pick).size !== pick.length ||
+				pick.some(i => !Number.isInteger(i) || i < 0 || i >= mine.length)) throw new Error('Pick three different Pokémon');
+		}
+		const {PracticeBattle} = require('../sim/practice');
+		pruneBattles();
+		pb = new PracticeBattle(mine, theirs, {ai: body.ai, pick, pool: getPool(), resultsPath: RESULTS});
+	} catch (e) {
+		sendJson(res, 400, {error: e.message});
+		return;
+	}
+	battles.set(pb.id, pb);
+	sendJson(res, 200, pb.view());
+}
+
+async function battleAction(req, res, id, action) {
+	const pb = battles.get(id);
+	if (!pb) {
+		sendJson(res, 404, {error: 'This battle has expired. Start a new one.'});
+		return;
+	}
+	if (action === 'choose') {
+		const body = await readJson(req, res);
+		if (!body) return;
+		const err = pb.choose(String(body.choice || ''));
+		if (err) {
+			sendJson(res, 400, {error: err, view: pb.view()});
+			return;
+		}
+	} else if (action === 'forfeit') pb.forfeit();
+	sendJson(res, 200, pb.view());
+}
+
 function serveStatic(req, res) {
 	const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
 	const file = path.normalize(path.join(ROOT, url === '/' ? 'index.html' : url));
@@ -283,6 +346,15 @@ http.createServer((req, res) => {
 		const job = jobs.get(m[1]);
 		if (!job) sendJson(res, 404, {error: 'Unknown job'});
 		else sendJson(res, 200, job);
+		return;
+	}
+	if (url === '/api/battle' && req.method === 'POST') {
+		startBattle(req, res).catch(e => sendJson(res, 500, {error: e.message}));
+		return;
+	}
+	const bt = url.match(/^\/api\/battle\/([a-z0-9]+)(?:\/(choose|forfeit))?$/);
+	if (bt && (bt[2] ? req.method === 'POST' : req.method === 'GET')) {
+		battleAction(req, res, bt[1], bt[2]).catch(e => sendJson(res, 500, {error: e.message}));
 		return;
 	}
 	if (url.startsWith('/api/')) {

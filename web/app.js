@@ -1,6 +1,7 @@
 import {makeScorer, buildTeams, strongestTeams, withoutStrongest, assignSets, showdownText} from './team.js';
 import {$, esc, pct, pctClass, margin, sprite, typeBadges, displayName, setBox} from './ui.js';
 import {initTrainer} from './trainer.js';
+import {initBattle} from './battle.js';
 
 const STORE_KEY = 'champions-collection-v1';
 // Singles (BSS: bring 6, pick 3) or doubles (VGC: bring 6, pick 4). Your collection is shared by both.
@@ -10,7 +11,7 @@ const DOUBLES = MODE === 'doubles';
 // what a matchup cell means, for labels
 const MATCHUP_KIND = DOUBLES ? '2v2 with a meta partner each, HP margin' : '1v1 HP margin';
 
-let results, scorer, species, owned, openSpecies = null, trainer = null;
+let results, scorer, species, owned, openSpecies = null, trainer = null, battle = null;
 
 function loadOwned() {
 	try {
@@ -481,6 +482,7 @@ function selectTab(name) {
 	for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== name;
 	if (name === 'teams' && !$('#team-results').innerHTML) renderTeams(null);
 	if (name === 'draft') trainer?.refresh();
+	if (name === 'battle') battle?.refresh();
 	if (name === 'strongest') renderStrongest();
 }
 
@@ -568,6 +570,7 @@ async function main() {
 	if (DOUBLES) {
 		// team preview practice and team tuning run the singles simulator for now
 		document.querySelector('.tabs button[data-tab=draft]').hidden = true;
+		document.querySelector('.tabs button[data-tab=battle]').hidden = true;
 		document.querySelector('.tabs button[data-tab=strongest]').hidden = true;
 		$('#rankings-hint').textContent = 'Tick the Pokémon you have. Ratings come from simulated bring-6-pick-4 doubles battles; ' +
 			'click a row for its sets and matchups.';
@@ -585,12 +588,20 @@ async function main() {
 	renderRankings();
 	if (!DOUBLES) await loadStrategies(); // the Team Builder puts the buildable Strongest teams first
 	// the draft trainer drafts with your built teams (tuned sets included), building them if you haven't yet
-	if (!DOUBLES) trainer = initTrainer({results, getBuiltTeams: () => {
+	const getBuiltTeams = () => {
 		if (!shownTeams.length && owned.size) {
 			renderTeams(buildTeams(results, owned, {scorer, teams: 5, includeMegas: $('#include-megas').checked}));
 		}
 		return shownTeams.map((_, n) => teamMembers(n).map(({entry, set}) => ({entry, set})));
-	}});
+	};
+	if (!DOUBLES) {
+		battle = initBattle({results, getBuiltTeams, getStrongest: () => strategies});
+		// a draft can be played out on the Battle practice tab, so the pick and the battle are reviewed together
+		trainer = initTrainer({results, getBuiltTeams, playOut: game => {
+			selectTab('battle');
+			battle.playOut(game);
+		}});
+	}
 }
 
 main();

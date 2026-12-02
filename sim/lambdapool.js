@@ -232,8 +232,9 @@ class LambdaPool {
 		// rollout pilots take ~60x longer per battle: keep their invocations well inside the time limit
 		const slow = jobs.some(j => j.agents && j.agents.some(a => String(a).startsWith('rollout')));
 		const max = slow ? SLOW_CHUNK : MAX_CHUNK, min = slow ? Math.min(MIN_CHUNK, SLOW_CHUNK) : MIN_CHUNK;
-		// a team preview job (sim/draft.js) is already a batch of battles sized for Lambda (jobBattles): one per invocation
-		const chunk = jobs.some(j => j.type === 'draft') ? 1 : Math.max(min, Math.min(max, Math.ceil(jobs.length / this.size)));
+		// a team preview job (sim/draft.js) is already a batch of battles sized for Lambda (jobBattles), and a turn analysis
+		// job (sim/engine.js) is ~64 battles someone is waiting on: one per invocation
+		const chunk = jobs.some(j => j.type === 'draft' || j.type === 'turn') ? 1 : Math.max(min, Math.min(max, Math.ceil(jobs.length / this.size)));
 		const parts = [];
 		for (let i = 0; i < jobs.length; i += chunk) {
 			const p = new Promise(resolve => {
