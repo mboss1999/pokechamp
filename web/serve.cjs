@@ -55,7 +55,7 @@ function getPool() {
 	if (!pool) {
 		if (process.env.APP_POOL === 'lambda') {
 			const {LambdaPool} = require('../sim/lambdapool');
-			pool = new LambdaPool({concurrency: Number(process.env.APP_LAMBDA_CONCURRENCY) || 400});
+			pool = new LambdaPool({concurrency: Number(process.env.APP_LAMBDA_CONCURRENCY) || 800});
 		} else {
 			const {Pool} = require('../sim/pool');
 			pool = new Pool();
@@ -108,7 +108,8 @@ async function postTune(req, res) {
 const DRAFT_BUDGETS = {
 	quick: {screen: 2, refine: 8, grade: 24},
 	normal: {screen: 4, refine: 16, grade: 48},
-	strong: {hybrid: true, policy: 'rollout4all', screen: 2, refine: 8, rows: 10, cols: 8, strong: 16, grade: 48},
+	// probeAll: someone is waiting, so step 3's first probe runs alongside the corner (~25% more strong battles, ~15 s sooner)
+	strong: {hybrid: true, policy: 'rollout4all', screen: 2, refine: 8, rows: 10, cols: 8, strong: 16, grade: 48, probeAll: true},
 };
 // For development: DRAFT_STRONG_OPTS='{"strong":4,"grade":8}' shrinks the strong analysis to test the app quickly.
 if (process.env.DRAFT_STRONG_OPTS) Object.assign(DRAFT_BUDGETS.strong, JSON.parse(process.env.DRAFT_STRONG_OPTS));

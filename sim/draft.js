@@ -80,8 +80,9 @@ function runJob(job) {
 class DraftMatrix {
 	constructor(pool, mine, theirSpecies, {policy = 'heuristic2', resultsPath = DEFAULT_RESULTS, salt = 0, jobBattles} = {}) {
 		// battles per worker job: big for the fast AI (less overhead), small for slow AIs so every core stays busy.
-		// On Lambda (pool.remote) a job is one invocation, so it must also stay well inside the time limit.
-		jobBattles = jobBattles || (pool.remote ? (policy.startsWith('rollout') ? 4 : 48) : (policy.startsWith('rollout') ? 12 : 240));
+		// On Lambda (pool.remote) a job is one invocation, so it must also stay well inside the time limit, and a stage
+		// lasts as long as its slowest invocation: one rollout battle per job halved a strong analysis (203 s -> 106 s).
+		jobBattles = jobBattles || (pool.remote ? (policy.startsWith('rollout') ? 1 : 48) : (policy.startsWith('rollout') ? 12 : 240));
 		// the default results file is sent as no path: a path on this machine means nothing on Lambda (whose bundle has
 		// its own copy of web/data/results.json), and every battle there failed on it
 		if (path.resolve(resultsPath) === path.resolve(DEFAULT_RESULTS)) resultsPath = undefined;
@@ -234,7 +235,7 @@ async function solveDraft(pool, mine, theirSpecies, opts = {}) {
 class StrongDraft {
 	constructor(pool, mine, theirSpecies, opts = {}) {
 		this.opts = {screen: 2, refine: 8, rows: 10, cols: 8, strong: 16, grade: 48, probe: 4, addCols: 4, rounds: 2,
-			margin: 0.04, policy: 'rollout4all', ...opts};
+			margin: 0.04, policy: 'rollout4all', probeAll: false, ...opts};
 		const {resultsPath = DEFAULT_RESULTS, salt = 0} = this.opts;
 		this.h = new DraftMatrix(pool, mine, theirSpecies, {policy: 'heuristic2', resultsPath, salt});
 		this.s = new DraftMatrix(pool, mine, theirSpecies, {policy: this.opts.policy, resultsPath, salt});
@@ -263,7 +264,10 @@ class StrongDraft {
 		// 2. strong corner
 		const R = top(i => eqH.rowVals[i], rows, all.filter(i => eqH.x[i] > 0.01));
 		const C = top(j => -eqH.colVals[j], cols, all.filter(j => eqH.y[j] > 0.01));
-		await s.sample(R, C, strong, report);
+		// the first probe of every other reply (step 3) runs alongside the corner: it costs a few more battles than
+		// waiting to probe only my equilibrium options, but saves a round trip (a stage lasts as long as its longest battle)
+		const rest0 = all.filter(j => !C.includes(j));
+		await Promise.all([s.sample(R, C, strong, report), this.opts.probeAll && rounds > 0 ? s.sample(R, rest0, probe, report) : null]);
 
 		// 3. double oracle on columns. The heuristic is a poor guide to the opponent's best replies (the strong
 		// AI's equilibrium replies were often far down the heuristic's list), so the strong AI screens every
